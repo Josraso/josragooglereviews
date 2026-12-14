@@ -30,6 +30,13 @@ class Josragooglereviews extends Module
         'BOTTOM_TRAY' => 'Bandeja en la parte de abajo',
     );
 
+    /** De dónde sale la fecha estimada de entrega */
+    protected static $dateSources = array(
+        'auto_max' => 'Del módulo Fecha de entrega (último día del plazo); si no tiene fecha, con los días de abajo',
+        'auto_min' => 'Del módulo Fecha de entrega (primer día del plazo); si no tiene fecha, con los días de abajo',
+        'manual' => 'Siempre con los días de abajo',
+    );
+
     /** Posiciones de la insignia que admite Google */
     protected static $badgePositions = array(
         'LEFT_BOTTOM' => 'Abajo a la izquierda',
@@ -49,7 +56,7 @@ class Josragooglereviews extends Module
     {
         $this->name = 'josragooglereviews';
         $this->tab = 'front_office_features';
-        $this->version = '1.0.0';
+        $this->version = '1.1.0';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -85,6 +92,7 @@ class Josragooglereviews extends Module
             'MERCHANT_ID' => '',
             'OPTIN_ON' => 1,
             'OPTIN_STYLE' => 'CENTER_DIALOG',
+            'DATE_SOURCE' => 'auto_max',
             'DAYS' => 3,
             'WORKDAYS' => 1,
             'HOLIDAYS' => '',
@@ -229,7 +237,7 @@ class Josragooglereviews extends Module
             'order_id' => (string) $order->id,
             'email' => $email,
             'delivery_country' => $country,
-            'estimated_delivery_date' => $this->estimatedDeliveryDate($order, $s),
+            'estimated_delivery_date' => $this->deliveryDate($order, $s),
             'opt_in_style' => isset(self::$optinStyles[$s['OPTIN_STYLE']]) ? $s['OPTIN_STYLE'] : 'CENTER_DIALOG',
         );
 
@@ -290,6 +298,64 @@ class Josragooglereviews extends Module
         }
 
         return '';
+    }
+
+    /**
+     * Fecha estimada de entrega: la que guardó el módulo Fecha de entrega (dateofdelivery)
+     * para el pedido, si está instalado y se ha elegido así; si no, los días configurados.
+     */
+    public function deliveryDate(Order $order, array $s)
+    {
+        $info = $this->deliveryDateInfo($order, $s);
+
+        return $info['date'];
+    }
+
+    /** @return array date (aaaa-mm-dd) y source (de dónde sale, para la configuración) */
+    public function deliveryDateInfo(Order $order, array $s)
+    {
+        $source = isset(self::$dateSources[$s['DATE_SOURCE']]) ? $s['DATE_SOURCE'] : 'auto_max';
+        if ($source !== 'manual') {
+            $row = $this->dateofdeliveryRow((int) $order->id);
+            if ($row) {
+                $date = $source === 'auto_min' ? $row['date_min'] : $row['date_max'];
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $date) && $date !== '0000-00-00') {
+                    return array(
+                        'date' => $date,
+                        'source' => !empty($row['pending'])
+                            ? $this->l('módulo Fecha de entrega (el pago aún no había llegado; se calculó con la fecha del pedido)')
+                            : $this->l('módulo Fecha de entrega'),
+                    );
+                }
+            }
+        }
+
+        return array(
+            'date' => $this->estimatedDeliveryDate($order, $s),
+            'source' => $source === 'manual'
+                ? $this->l('días configurados aquí')
+                : $this->l('días configurados aquí (el módulo Fecha de entrega no tiene fecha para este pedido)'),
+        );
+    }
+
+    /** Fila del pedido en la tabla del módulo dateofdelivery, o null si no está o no tiene */
+    protected function dateofdeliveryRow($idOrder)
+    {
+        if ($idOrder <= 0 || !Module::isInstalled('dateofdelivery') || !Module::isEnabled('dateofdelivery')) {
+            return null;
+        }
+        $table = _DB_PREFIX_ . 'dateofdelivery_order';
+        try {
+            $exists = Db::getInstance()->executeS('SHOW TABLES LIKE \'' . pSQL($table) . '\'');
+            if (!$exists) {
+                return null;
+            }
+            $row = Db::getInstance()->getRow('SELECT `date_min`, `date_max`, `pending` FROM `' . $table . '` WHERE `id_order` = ' . (int) $idOrder);
+        } catch (Exception $e) {
+            return null;
+        }
+
+        return is_array($row) && $row ? $row : null;
     }
 
     /**
@@ -531,6 +597,8 @@ class Josragooglereviews extends Module
 
         $style = (string) Tools::getValue('OPTIN_STYLE');
         $values['OPTIN_STYLE'] = isset(self::$optinStyles[$style]) ? $style : $d['OPTIN_STYLE'];
+        $source = (string) Tools::getValue('DATE_SOURCE');
+        $values['DATE_SOURCE'] = isset(self::$dateSources[$source]) ? $source : $d['DATE_SOURCE'];
         $pos = (string) Tools::getValue('BADGE_POS');
         $values['BADGE_POS'] = isset(self::$badgePositions[$pos]) ? $pos : $d['BADGE_POS'];
 
@@ -637,11 +705,20 @@ class Josragooglereviews extends Module
                         'options' => $options(self::$optinStyles),
                     ),
                     array(
+                        'type' => 'select',
+                        'name' => 'DATE_SOURCE',
+                        'label' => $this->l('Fecha estimada de entrega'),
+                        'options' => $options(self::$dateSources),
+                        'desc' => Module::isInstalled('dateofdelivery') && Module::isEnabled('dateofdelivery')
+                            ? $this->l('El módulo Fecha de entrega está instalado: se usa la fecha que calcula para cada pedido según el transportista y la zona. Si un pedido no la tiene (transportista sin plazo o productos sin stock), se usan los días de abajo.')
+                            : $this->l('El módulo Fecha de entrega no está instalado o está desactivado: se usan los días de abajo.'),
+                    ),
+                    array(
                         'type' => 'text',
                         'name' => 'DAYS',
                         'label' => $this->l('Días hasta la entrega'),
                         'class' => 'fixed-width-sm',
-                        'desc' => $this->l('Se suman a la fecha del pedido para calcular la fecha estimada de entrega. Google manda el correo de la encuesta unos días después de esa fecha.'),
+                        'desc' => $this->l('Se suman a la fecha del pedido para calcular la fecha estimada de entrega cuando no la da el módulo Fecha de entrega. Google manda el correo de la encuesta unos días después de esa fecha.'),
                     ),
                     $switch('WORKDAYS', $this->l('Contar solo días laborables'), $this->l('Sin sábados, domingos ni los festivos de abajo.')),
                     array(
@@ -740,12 +817,13 @@ class Josragooglereviews extends Module
         $order = new Order($idOrder);
         $data = $this->buildOptinData($order, $this->getSettings());
         $f = $data['fields'];
+        $dateInfo = $this->deliveryDateInfo($order, $this->getSettings());
 
         $rows = array(
             $this->l('Pedido') => $f['order_id'] . ' (' . Tools::displayDate($order->date_add) . ')',
             $this->l('Email') => $f['email'],
             $this->l('País de entrega') => $f['delivery_country'],
-            $this->l('Fecha estimada de entrega') => date('d/m/Y', strtotime($f['estimated_delivery_date'])),
+            $this->l('Fecha estimada de entrega') => date('d/m/Y', strtotime($f['estimated_delivery_date'])) . ' — ' . $dateInfo['source'],
             $this->l('EAN de los productos') => !empty($f['products'])
                 ? implode(', ', array_map(function ($p) { return $p['gtin']; }, $f['products']))
                 : ((int) $this->getSettings()['SEND_GTIN'] ? $this->l('ninguno válido en este pedido (la encuesta sale igual)') : $this->l('desactivado')),

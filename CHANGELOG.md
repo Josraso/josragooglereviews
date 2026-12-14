@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 — 2026-12-14
+
+- La fecha estimada de entrega que se manda a Google sale ahora del módulo Fecha de entrega (dateofdelivery) si está instalado: la que calcula para cada pedido según transportista y zona (último día del plazo, o el primero si lo eliges). Si un pedido no la tiene, se usan los días configurados, como antes.
+- En «Datos que se envían a Google» se ve de dónde sale la fecha de cada pedido.
+
 ## 1.0.0 — 2026-12-14
 
 Primera versión:

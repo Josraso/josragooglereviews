@@ -2,7 +2,7 @@
 <module>
     <name>josragooglereviews</name>
     <displayName><![CDATA[Reseñas de Clientes en Google]]></displayName>
-    <version><![CDATA[1.0.0]]></version>
+    <version><![CDATA[1.1.0]]></version>
     <description><![CDATA[Encuesta de Google al terminar el pedido, con los datos reales del pedido, e insignia con la puntuación de la tienda.]]></description>
     <author><![CDATA[josra]]></author>
     <tab><![CDATA[front_office_features]]></tab>
