@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 — 2026-12-15
+
+- Arreglado: al guardar, los grupos marcados en «Enviar a estos grupos» no se guardaban y avisaba de que no había ninguno marcado.
+
 ## 1.2.0 — 2026-12-15
 
 - Nuevo «Enviar a estos grupos»: eliges a qué grupos de clientes se les pide opinión (según el grupo por defecto del cliente). Al actualizar siguen marcados todos, como hasta ahora.

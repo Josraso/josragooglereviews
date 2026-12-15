@@ -56,7 +56,7 @@ class Josragooglereviews extends Module
     {
         $this->name = 'josragooglereviews';
         $this->tab = 'front_office_features';
-        $this->version = '1.2.0';
+        $this->version = '1.2.1';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -623,7 +623,7 @@ class Josragooglereviews extends Module
 
         $groups = array();
         foreach (Group::getGroups((int) $this->context->language->id) as $g) {
-            if ((int) Tools::getValue('GROUP_' . (int) $g['id_group'], 0)) {
+            if ($this->checkboxOn('GROUP_' . (int) $g['id_group'])) {
                 $groups[] = (int) $g['id_group'];
             }
         }
@@ -848,7 +848,7 @@ class Josragooglereviews extends Module
         $allowed = $this->allowedGroups($values);
         foreach ($this->groupOptions() as $g) {
             $values['GROUP_' . $g['id']] = Tools::isSubmit('submitJgrSettings')
-                ? (int) Tools::getValue('GROUP_' . $g['id'], 0)
+                ? ($this->checkboxOn('GROUP_' . $g['id']) ? 1 : 0)
                 : (in_array((int) $g['id'], $allowed, true) ? 1 : 0);
         }
         if (Tools::isSubmit('submitJgrSettings')) {
@@ -859,6 +859,14 @@ class Josragooglereviews extends Module
         $helper->tpl_vars = array('fields_value' => $values);
 
         return $helper->generateForm($fieldsForms);
+    }
+
+    /** Las casillas de HelperForm envían «on» (no 1) y nada si no están marcadas */
+    protected function checkboxOn($name)
+    {
+        $v = Tools::getValue($name, '');
+
+        return $v !== '' && $v !== '0' && $v !== false;
     }
 
     protected function groupOptions()
