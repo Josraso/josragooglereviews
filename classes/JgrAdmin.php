@@ -493,14 +493,14 @@ class JgrAdmin
                 'name' => 'MAPS_PLACE_ID',
                 'label' => $this->l('Place ID de la ficha'),
                 'class' => 'fixed-width-xxl',
-                'desc' => $this->l('El identificador de la ficha de Google Maps de la tienda (empieza normalmente por «ChIJ»). Búscalo con el buscador de Place ID de Google (enlace arriba).'),
+                'desc' => $this->l('Empieza por «ChIJ». Paso 1 de la guía de arriba.'),
             ),
             array(
                 'type' => 'text',
                 'name' => 'MAPS_API_KEY',
                 'label' => $this->l('Clave de la API de Google'),
                 'class' => 'fixed-width-xxl',
-                'desc' => $this->l('Clave de Google Cloud con la «Places API (New)» activada. Solo se usa desde el servidor de la tienda: no se muestra en la web.'),
+                'desc' => $this->l('Empieza por «AIza». Paso 2 de la guía de arriba. Solo la usa el servidor de la tienda: no se muestra en la web.'),
             ),
             $this->select('MAPS_REFRESH', 'Actualizar los datos', $this->refreshOptions(), $this->l('Cada consulta cuenta en tu cuenta de Google Cloud; una al día apenas gasta. Las reseñas que van llegando se guardan, así que con el tiempo se juntan más de las 5 que da Google cada vez.')),
             $this->select('MAPS_MIN_RATING', 'Reseñas que se muestran', $this->minRatingOptions(), $this->l('La puntuación media y el total siempre son los de Google, con todas las reseñas.')),
@@ -638,18 +638,31 @@ class JgrAdmin
 
     protected function renderMapsHelp()
     {
-        return $this->panel('Qué necesitas', 'icon-info-circle',
-            '<ol>'
-            . '<li>' . sprintf(
-                Tools::safeOutput($this->l('El Place ID de la ficha de la tienda: búscalo por el nombre del negocio en el %s de Google y copia el código que empieza por «ChIJ».')),
-                '<a href="https://developers.google.com/maps/documentation/places/web-service/place-id" target="_blank" rel="noopener">' . $this->l('buscador de Place ID') . '</a>'
-            ) . '</li>'
-            . '<li>' . sprintf(
-                Tools::safeOutput($this->l('Una clave de API en %s: crea o elige un proyecto con facturación, activa la «Places API (New)» y en Credenciales crea una clave. Si la restringes, que sea por API (Places API (New)) o por la IP del servidor, no por sitio web: la consulta la hace el servidor de la tienda.')),
-                '<a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud</a>'
-            ) . '</li>'
-            . '<li>' . Tools::safeOutput($this->l('Google solo da la puntuación media, el total y como mucho 5 reseñas de texto por consulta. El módulo las va guardando, así que con los días se juntan más.')) . '</li>'
+        $li = function ($html) {
+            return '<li style="margin-bottom:6px">' . $html . '</li>';
+        };
+        $a = function ($url, $text) {
+            return '<a href="' . $url . '" target="_blank" rel="noopener"><strong>' . $text . '</strong></a>';
+        };
+
+        return $this->panel('Guía: cómo conseguir los dos datos (una sola vez, unos 10 minutos)', 'icon-book',
+            '<h4>1. ' . $this->l('Place ID de la ficha → casilla «Place ID de la ficha»') . '</h4><ol>'
+            . $li(sprintf($this->l('Abre el %s de Google.'), $a('https://developers.google.com/maps/documentation/places/web-service/place-id', $this->l('buscador de Place ID'))))
+            . $li($this->l('En el mapa, escribe el nombre del negocio como sale en Google Maps (por ejemplo «Sevimotor») y elígelo en la lista.'))
+            . $li($this->l('Sale un globo con el nombre y debajo <strong>Place ID: ChIJ…</strong>. Copia ese código entero y pégalo abajo, en «Place ID de la ficha».'))
             . '</ol>'
+            . '<h4>2. ' . $this->l('Clave de Google → casilla «Clave de la API de Google»') . '</h4><ol>'
+            . $li(sprintf($this->l('Entra en %s con la cuenta de Google de la empresa y acepta las condiciones si las pide.'), $a('https://console.cloud.google.com/', 'Google Cloud Console')))
+            . $li($this->l('Arriba a la izquierda, junto al logo, pulsa el selector de proyecto > <strong>Proyecto nuevo</strong>. Ponle un nombre (por ejemplo «Reseñas tienda») y <strong>Crear</strong>. Comprueba que queda seleccionado arriba.'))
+            . $li(sprintf($this->l('Activa la facturación del proyecto en %s (pide una tarjeta). Google regala 1.000 consultas al mes de este tipo; el módulo hace una al día, unas 30 al mes, así que no se cobra nada.'), $a('https://console.cloud.google.com/billing', $this->l('Facturación'))))
+            . $li(sprintf($this->l('Abre %s y pulsa <strong>Habilitar</strong>. Tiene que ser la que pone «(New)».'), $a('https://console.cloud.google.com/apis/library/places.googleapis.com', 'Places API (New)')))
+            . $li(sprintf($this->l('Ve a %s > <strong>Crear credenciales</strong> > <strong>Clave de API</strong>. Copia la clave que sale (empieza por «AIza…») y pégala abajo, en «Clave de la API de Google».'), $a('https://console.cloud.google.com/apis/credentials', $this->l('APIs y servicios > Credenciales'))))
+            . $li($this->l('Recomendado: en esa misma clave pulsa <strong>Editar</strong>. En «Restricciones de API» marca <strong>Restringir clave</strong> y elige solo «Places API (New)». En «Restricciones de aplicaciones» deja <strong>Ninguna</strong> o pon la IP del servidor; no elijas «Sitios web», porque la consulta la hace el servidor de la tienda y no el navegador. Guarda.'))
+            . $li($this->l('Opcional, para estar tranquilo con el gasto: en Places API (New) > <strong>Cuotas</strong>, baja el límite diario de peticiones a 50.'))
+            . '</ol>'
+            . '<h4>3. ' . $this->l('Guardar') . '</h4>'
+            . '<p>' . $this->l('Pega los dos datos abajo y pulsa <strong>Guardar</strong>: el módulo se conecta en ese momento y arriba sale la ficha, la nota y cuántas reseñas trae. Si Google contesta con un error, sale el motivo (clave sin la API activada, sin facturación, Place ID mal copiado…). Luego activa la insignia o el bloque en sus pestañas.') . '</p>'
+            . '<p class="help-block">' . $this->l('Google da la nota media, el total y como mucho 5 reseñas de texto por consulta. El módulo las va guardando, así que con los días se juntan más.') . '</p>'
         );
     }
 

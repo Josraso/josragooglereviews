@@ -76,7 +76,7 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
     {
         $this->name = 'josragooglereviews';
         $this->tab = 'front_office_features';
-        $this->version = '1.3.0';
+        $this->version = '1.3.1';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -815,6 +815,7 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
     /** Para JgrAdmin: textos traducibles del módulo */
     public function t($text)
     {
-        return $this->l($text);
+        // l() devuelve el texto ya escapado para HTML; JgrAdmin lo escapa donde toca
+        return html_entity_decode($this->l($text), ENT_QUOTES, 'UTF-8');
     }
 }

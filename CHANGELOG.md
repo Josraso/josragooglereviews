@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-15
+
+- En «Google Maps: conexión», guía paso a paso para sacar el Place ID y la clave de Google, con los enlaces directos a cada pantalla y en qué casilla va cada dato.
+- Arreglado: algunos textos de ayuda de la configuración salían con los símbolos escapados (por ejemplo «&lt;!DOCTYPE html&gt;»).
+
 ## 1.3.0 — 2026-12-15
 
 - Nuevo: reseñas de la ficha de Google Maps (Perfil de Empresa), con el Place ID y una clave de Google propia, sin pasar por servidores de terceros. Se actualizan solas cada X horas y se van guardando, así que con el tiempo se juntan más de las 5 que da Google cada vez. Se puede elegir desde cuántas estrellas se muestran y si el texto va traducido o en el idioma original.
