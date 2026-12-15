@@ -56,7 +56,7 @@ class Josragooglereviews extends Module
     {
         $this->name = 'josragooglereviews';
         $this->tab = 'front_office_features';
-        $this->version = '1.1.0';
+        $this->version = '1.2.0';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -97,6 +97,7 @@ class Josragooglereviews extends Module
             'WORKDAYS' => 1,
             'HOLIDAYS' => '',
             'SEND_GTIN' => 1,
+            'GROUPS' => 'all',
             'BADGE_ON' => 0,
             'BADGE_POS' => 'LEFT_BOTTOM',
             'BADGE_SIDE' => 36,
@@ -226,6 +227,10 @@ class Josragooglereviews extends Module
         if ($email === '' || !Validate::isEmail($email)) {
             $missing[] = $this->l('el cliente del pedido no tiene un email válido');
         }
+        if (Validate::isLoadedObject($customer) && !$this->groupAllowed((int) $customer->id_default_group, $s)) {
+            $group = new Group((int) $customer->id_default_group, (int) $this->context->language->id);
+            $missing[] = sprintf($this->l('el grupo del cliente (%s) no está marcado en «Enviar a estos grupos»'), Validate::isLoadedObject($group) ? $group->name : (int) $customer->id_default_group);
+        }
 
         $country = $this->orderCountryIso($order);
         if ($country === '') {
@@ -252,6 +257,31 @@ class Josragooglereviews extends Module
         }
 
         return array('ok' => !$missing, 'fields' => $fields, 'missing' => $missing);
+    }
+
+    /** ¿Se pide opinión a los clientes de este grupo (grupo por defecto del cliente)? */
+    public function groupAllowed($idGroup, array $s)
+    {
+        if ((string) $s['GROUPS'] === 'all') {
+            return true;
+        }
+
+        return in_array((int) $idGroup, $this->allowedGroups($s), true);
+    }
+
+    /** Grupos marcados; 'all' (sin guardar aún) = todos */
+    protected function allowedGroups(array $s)
+    {
+        if ((string) $s['GROUPS'] === 'all') {
+            $ids = array();
+            foreach (Group::getGroups((int) $this->context->language->id) as $g) {
+                $ids[] = (int) $g['id_group'];
+            }
+
+            return $ids;
+        }
+
+        return array_values(array_filter(array_map('intval', explode(',', (string) $s['GROUPS']))));
     }
 
     protected function renderOptin(array $fields)
@@ -591,6 +621,15 @@ class Josragooglereviews extends Module
         }
         $values['MERCHANT_ID'] = $merchant;
 
+        $groups = array();
+        foreach (Group::getGroups((int) $this->context->language->id) as $g) {
+            if ((int) Tools::getValue('GROUP_' . (int) $g['id_group'], 0)) {
+                $groups[] = (int) $g['id_group'];
+            }
+        }
+        $values['GROUPS'] = implode(',', $groups);
+        $noGroups = !$groups;
+
         foreach (array('OPTIN_ON', 'WORKDAYS', 'SEND_GTIN', 'BADGE_ON', 'BADGE_MOBILE', 'BADGE_HIDE_CHECKOUT') as $key) {
             $values[$key] = (int) Tools::getValue($key, 0) ? 1 : 0;
         }
@@ -635,7 +674,8 @@ class Josragooglereviews extends Module
             Configuration::updateValue(self::PREFIX . $key, $value);
         }
 
-        return $this->displayConfirmation($this->l('Configuración guardada.'));
+        return $this->displayConfirmation($this->l('Configuración guardada.'))
+            . ($noGroups && $values['OPTIN_ON'] ? $this->displayWarning($this->l('No has marcado ningún grupo de clientes: la encuesta no le saldrá a nadie.')) : '');
     }
 
     protected function renderHelp()
@@ -729,6 +769,17 @@ class Josragooglereviews extends Module
                         'class' => 'fixed-width-xxl',
                         'desc' => $this->l('Uno por línea. dd/mm para los que se repiten cada año (25/12) o dd/mm/aaaa para uno concreto (02/04/2027).'),
                     ),
+                    array(
+                        'type' => 'checkbox',
+                        'name' => 'GROUP',
+                        'label' => $this->l('Enviar a estos grupos'),
+                        'values' => array(
+                            'query' => $this->groupOptions(),
+                            'id' => 'id',
+                            'name' => 'name',
+                        ),
+                        'desc' => $this->l('Solo se pide opinión a los clientes cuyo grupo por defecto esté marcado. Por ejemplo, desmarca talleres o distribuidores si no quieres que valoren.'),
+                    ),
                     $switch('SEND_GTIN', $this->l('Enviar el EAN de los productos'), $this->l('Solo se envían los EAN13 o UPC con el dígito de control correcto. Los productos sin EAN no impiden la encuesta.')),
                 ),
                 'submit' => $submit,
@@ -794,6 +845,12 @@ class Josragooglereviews extends Module
         $helper->submit_action = 'submitJgrSettings';
 
         $values = $this->getSettings();
+        $allowed = $this->allowedGroups($values);
+        foreach ($this->groupOptions() as $g) {
+            $values['GROUP_' . $g['id']] = Tools::isSubmit('submitJgrSettings')
+                ? (int) Tools::getValue('GROUP_' . $g['id'], 0)
+                : (in_array((int) $g['id'], $allowed, true) ? 1 : 0);
+        }
         if (Tools::isSubmit('submitJgrSettings')) {
             foreach (array_keys($values) as $key) {
                 $values[$key] = Tools::getValue($key, $values[$key]);
@@ -802,6 +859,16 @@ class Josragooglereviews extends Module
         $helper->tpl_vars = array('fields_value' => $values);
 
         return $helper->generateForm($fieldsForms);
+    }
+
+    protected function groupOptions()
+    {
+        $out = array();
+        foreach (Group::getGroups((int) $this->context->language->id) as $g) {
+            $out[] = array('id' => (int) $g['id_group'], 'name' => $g['name']);
+        }
+
+        return $out;
     }
 
     /** Lo que se mandaría a Google con el último pedido de la tienda */

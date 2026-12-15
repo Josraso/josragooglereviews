@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 — 2026-12-15
+
+- Nuevo «Enviar a estos grupos»: eliges a qué grupos de clientes se les pide opinión (según el grupo por defecto del cliente). Al actualizar siguen marcados todos, como hasta ahora.
+- En «Datos que se envían a Google» se avisa si el último pedido no llevaría encuesta por el grupo del cliente.
+
 ## 1.1.0 — 2026-12-14
 
 - La fecha estimada de entrega que se manda a Google sale ahora del módulo Fecha de entrega (dateofdelivery) si está instalado: la que calcula para cada pedido según transportista y zona (último día del plazo, o el primero si lo eliges). Si un pedido no la tiene, se usan los días configurados, como antes.
