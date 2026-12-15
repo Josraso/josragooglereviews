@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.2 — 2026-12-15
+
+- Arreglado: la configuración daba el error «Cannot access protected property Josragooglereviews::$identifier» al abrir las pestañas con formulario.
+
 ## 1.3.1 — 2026-12-15
 
 - En «Google Maps: conexión», guía paso a paso para sacar el Place ID y la clave de Google, con los enlaces directos a cada pantalla y en qué casilla va cada dato.

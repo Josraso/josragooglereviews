@@ -552,7 +552,7 @@ class JgrAdmin
         $helper = new HelperForm();
         $helper->module = $this->module;
         $helper->name_controller = $this->module->name;
-        $helper->identifier = $this->module->identifier;
+        $helper->identifier = 'id_module';
         $helper->token = Tools::getAdminTokenLite('AdminModules');
         $helper->currentIndex = $this->configUrl();
         $helper->default_form_language = (int) Configuration::get('PS_LANG_DEFAULT');
