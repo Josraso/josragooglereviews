@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 — 2026-12-15
+
+- Nuevo: reseñas de la ficha de Google Maps (Perfil de Empresa), con el Place ID y una clave de Google propia, sin pasar por servidores de terceros. Se actualizan solas cada X horas y se van guardando, así que con el tiempo se juntan más de las 5 que da Google cada vez. Se puede elegir desde cuántas estrellas se muestran y si el texto va traducido o en el idioma original.
+- Nuevo: insignia flotante con el logo de Google, la puntuación, las estrellas y el número de reseñas. Va abajo a la izquierda o a la derecha, con altura y separación del lateral para ordenador y para móvil, color a elegir, y al pulsarla abre un panel con las reseñas o la ficha de Google. Se puede ocultar en el móvil o en la compra, y el cliente la puede cerrar.
+- Nuevo: bloque de reseñas con título, puntuación, botones «Escribir una reseña» y «Ver todas» y las reseñas en un carrusel. Se elige en qué sitios sale (portada, pie, ficha de producto, carrito…) y además se puede poner en cualquier plantilla con {hook h='displayJosraGoogleReviews'} o {widget name='josragooglereviews'}.
+- La configuración pasa a ir por pestañas: General, Encuesta, Insignia de vendedor, Google Maps (conexión, insignia y bloque) y Comprobar. Cada pestaña guarda solo lo suyo.
+
 ## 1.2.1 — 2026-12-15
 
 - Arreglado: al guardar, los grupos marcados en «Enviar a estos grupos» no se guardaban y avisaba de que no había ninguno marcado.

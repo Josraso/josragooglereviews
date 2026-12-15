@@ -2,8 +2,8 @@
 <module>
     <name>josragooglereviews</name>
     <displayName><![CDATA[Reseñas de Clientes en Google]]></displayName>
-    <version><![CDATA[1.2.1]]></version>
-    <description><![CDATA[Encuesta de Google al terminar el pedido, con los datos reales del pedido, e insignia con la puntuación de la tienda.]]></description>
+    <version><![CDATA[1.3.0]]></version>
+    <description><![CDATA[Encuesta de Google al terminar el pedido, insignia de vendedor y reseñas de la ficha de Google Maps con estrellas y bloque de reseñas.]]></description>
     <author><![CDATA[josra]]></author>
     <tab><![CDATA[front_office_features]]></tab>
     <is_configurable>1</is_configurable>

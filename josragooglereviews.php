@@ -6,6 +6,8 @@
  *   reales del pedido: ID, email, país de entrega, fecha estimada de entrega y GTIN/EAN.
  * - Insignia de Google (merchantwidget) con la puntuación de la tienda, con posición y
  *   márgenes configurables.
+ * - Reseñas de la ficha de Google Maps: insignia flotante con estrellas y panel de reseñas,
+ *   y bloque de reseñas para colocar en cualquier hook.
  *
  * @author josra
  */
@@ -15,13 +17,18 @@ if (!defined('_PS_VERSION_')) {
 }
 
 require_once dirname(__FILE__) . '/classes/JosragooglereviewsUpdater.php';
+require_once dirname(__FILE__) . '/classes/JgrMaps.php';
+require_once dirname(__FILE__) . '/classes/JgrAdmin.php';
+if (!interface_exists('PrestaShop\\PrestaShop\\Core\\Module\\WidgetInterface')) {
+    require_once dirname(__FILE__) . '/classes/JgrWidgetShim.php';
+}
 
-class Josragooglereviews extends Module
+class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Module\WidgetInterface
 {
     const PREFIX = 'JGR_';
 
     /** Estilos del diálogo de la encuesta que admite Google */
-    protected static $optinStyles = array(
+    public static $optinStyles = array(
         'CENTER_DIALOG' => 'En el centro de la pantalla',
         'BOTTOM_RIGHT_DIALOG' => 'Abajo a la derecha',
         'BOTTOM_LEFT_DIALOG' => 'Abajo a la izquierda',
@@ -31,17 +38,30 @@ class Josragooglereviews extends Module
     );
 
     /** De dónde sale la fecha estimada de entrega */
-    protected static $dateSources = array(
+    public static $dateSources = array(
         'auto_max' => 'Del módulo Fecha de entrega (último día del plazo); si no tiene fecha, con los días de abajo',
         'auto_min' => 'Del módulo Fecha de entrega (primer día del plazo); si no tiene fecha, con los días de abajo',
         'manual' => 'Siempre con los días de abajo',
     );
 
     /** Posiciones de la insignia que admite Google */
-    protected static $badgePositions = array(
+    public static $badgePositions = array(
         'LEFT_BOTTOM' => 'Abajo a la izquierda',
         'RIGHT_BOTTOM' => 'Abajo a la derecha',
     );
+
+    /** Hooks donde se puede poner el bloque de reseñas de Google Maps */
+    public static $blockHooks = array(
+        'displayHome' => 'Portada',
+        'displayFooterBefore' => 'Encima del pie de página (todas las páginas)',
+        'displayFooter' => 'Pie de página (todas las páginas)',
+        'displayFooterProduct' => 'Ficha de producto, debajo',
+        'displayShoppingCartFooter' => 'Carrito, debajo',
+        'displayContentWrapperBottom' => 'Final del contenido (todas las páginas)',
+    );
+
+    /** Hook propio para ponerlo donde se quiera en las plantillas */
+    const CUSTOM_HOOK = 'displayJosraGoogleReviews';
 
     /** Idiomas de la encuesta que admite Google (código de PrestaShop => código de Google) */
     protected static $langs = array(
@@ -56,7 +76,7 @@ class Josragooglereviews extends Module
     {
         $this->name = 'josragooglereviews';
         $this->tab = 'front_office_features';
-        $this->version = '1.2.1';
+        $this->version = '1.3.0';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -65,7 +85,7 @@ class Josragooglereviews extends Module
         parent::__construct();
 
         $this->displayName = $this->l('Reseñas de Clientes en Google');
-        $this->description = $this->l('Encuesta de Google al terminar el pedido, con los datos reales del pedido, e insignia con la puntuación de la tienda.');
+        $this->description = $this->l('Encuesta de Google al terminar el pedido, insignia de vendedor y reseñas de la ficha de Google Maps con estrellas y bloque de reseñas.');
         $this->confirmUninstall = $this->l('Se dejará de pedir opinión a los clientes y se quitará la insignia. ¿Seguro?');
     }
 
@@ -80,10 +100,45 @@ class Josragooglereviews extends Module
 
     protected function getModuleHooks()
     {
-        return array_merge(
-            array('displayOrderConfirmation', 'displayHeader'),
-            $this->getUpdater()->getHooks()
-        );
+        $hooks = array('displayOrderConfirmation', 'displayHeader', self::CUSTOM_HOOK);
+        if (version_compare(_PS_VERSION_, '1.7.0.0', '>=')) {
+            $hooks[] = 'displayBeforeBodyClosingTag';
+        } else {
+            $hooks[] = 'displayFooter';
+        }
+
+        return array_merge($hooks, $this->selectedBlockHooks(), $this->getUpdater()->getHooks());
+    }
+
+    /** Hooks elegidos para el bloque de reseñas */
+    public function selectedBlockHooks()
+    {
+        $saved = Configuration::get(self::PREFIX . 'MAPS_BLOCK_HOOKS');
+        $out = array();
+        foreach (explode(',', (string) $saved) as $h) {
+            if (isset(self::$blockHooks[$h])) {
+                $out[] = $h;
+            }
+        }
+
+        return $out;
+    }
+
+    /** Registra los hooks del bloque elegidos y quita los demás de la lista */
+    public function syncBlockHooks()
+    {
+        $selected = $this->selectedBlockHooks();
+        foreach (array_keys(self::$blockHooks) as $h) {
+            $in = in_array($h, $selected, true);
+            if ($h === 'displayFooter' && version_compare(_PS_VERSION_, '1.7.0.0', '<')) {
+                continue; // en 1.6 la insignia también usa displayFooter
+            }
+            if ($in && !$this->isRegisteredInHook($h)) {
+                $this->registerHook($h);
+            } elseif (!$in && $this->isRegisteredInHook($h)) {
+                $this->unregisterHook($h);
+            }
+        }
     }
 
     public static function defaults()
@@ -106,12 +161,32 @@ class Josragooglereviews extends Module
             'BADGE_MBOTTOM' => 46,
             'BADGE_MOBILE' => 1,
             'BADGE_HIDE_CHECKOUT' => 1,
+            'MAPS_PLACE_ID' => '',
+            'MAPS_API_KEY' => '',
+            'MAPS_REFRESH' => 24,
+            'MAPS_MIN_RATING' => 4,
+            'MAPS_ORIGINAL' => 0,
+            'MAPS_BADGE_ON' => 0,
+            'MAPS_BADGE_SIDE_POS' => 'left',
+            'MAPS_BADGE_SIDE' => 20,
+            'MAPS_BADGE_BOTTOM' => 20,
+            'MAPS_BADGE_MSIDE' => 10,
+            'MAPS_BADGE_MBOTTOM' => 20,
+            'MAPS_BADGE_MOBILE' => 1,
+            'MAPS_BADGE_HIDE_CHECKOUT' => 1,
+            'MAPS_BADGE_COLOR' => '#1a73e8',
+            'MAPS_BADGE_CLICK' => 'panel',
+            'MAPS_BADGE_CLOSABLE' => 1,
+            'MAPS_PANEL_MAX' => 20,
+            'MAPS_BLOCK_ON' => 0,
+            'MAPS_BLOCK_HOOKS' => '',
+            'MAPS_BLOCK_MAX' => 12,
         );
     }
 
     public function install()
     {
-        if (!parent::install()) {
+        if (!parent::install() || !JgrMaps::createTable()) {
             return false;
         }
         foreach (self::defaults() as $key => $value) {
@@ -135,6 +210,10 @@ class Josragooglereviews extends Module
         foreach (array_keys(self::defaults()) as $key) {
             Configuration::deleteByName(self::PREFIX . $key);
         }
+        Configuration::deleteByName('JGR_MAPS_BLOCK_TITLE');
+        Configuration::deleteByName('JGR_MAPS_INFO');
+        Configuration::deleteByName('JGR_MAPS_TRY');
+        JgrMaps::dropTable();
         Configuration::deleteByName('JOSRAGOOGLEREVIEWS_UPD_TS');
         Configuration::deleteByName('JOSRAGOOGLEREVIEWS_UPD_INFO');
         Configuration::deleteByName('JOSRAGOOGLEREVIEWS_UPD_SU');
@@ -144,8 +223,9 @@ class Josragooglereviews extends Module
     }
 
     /** Autorreparación (actualizaciones por FTP sin reinstalar): hooks y ajustes que falten */
-    protected function selfRepair()
+    public function selfRepair()
     {
+        JgrMaps::createTable();
         foreach ($this->getModuleHooks() as $hook) {
             if (!$this->isRegisteredInHook($hook)) {
                 $this->registerHook($hook);
@@ -504,6 +584,20 @@ class Josragooglereviews extends Module
     public function hookDisplayHeader($params)
     {
         $s = $this->getSettings();
+        $html = '';
+
+        if ($this->mapsActive($s)) {
+            if (JgrMaps::isStale($s)) {
+                JgrMaps::sync($s, $this->context->language->iso_code, 5);
+            }
+            $this->addFrontAssets();
+        }
+
+        return $html . $this->renderMerchantBadge($s);
+    }
+
+    protected function renderMerchantBadge(array $s)
+    {
         if (!(int) $s['BADGE_ON'] || !ctype_digit((string) $s['MERCHANT_ID'])) {
             return '';
         }
@@ -533,6 +627,146 @@ class Josragooglereviews extends Module
             . "  s.addEventListener('load', function () { window.merchantwidget.start(" . $json . "); });\n"
             . "})();\n"
             . "</script>\n";
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Reseñas de Google Maps                                              */
+    /* ------------------------------------------------------------------ */
+
+    /** ¿Hay algo de Maps que mostrar? (insignia o bloque activos y datos de conexión puestos) */
+    protected function mapsActive(array $s)
+    {
+        return ((int) $s['MAPS_BADGE_ON'] || (int) $s['MAPS_BLOCK_ON'])
+            && trim((string) $s['MAPS_PLACE_ID']) !== '' && trim((string) $s['MAPS_API_KEY']) !== '';
+    }
+
+    protected function addFrontAssets()
+    {
+        $c = $this->context->controller;
+        if (method_exists($c, 'registerStylesheet')) {
+            $c->registerStylesheet('jgr-front', 'modules/' . $this->name . '/views/css/front.css', array('media' => 'all', 'priority' => 150));
+            $c->registerJavascript('jgr-front', 'modules/' . $this->name . '/views/js/front.js', array('position' => 'bottom', 'priority' => 150));
+        } else {
+            $c->addCSS($this->_path . 'views/css/front.css');
+            $c->addJS($this->_path . 'views/js/front.js');
+        }
+    }
+
+    /** Estrellas en HTML (las rellena el CSS según el porcentaje) */
+    public function starsHtml($rating)
+    {
+        $pct = max(0, min(100, round((float) $rating / 5 * 100, 1)));
+
+        return '<span class="jgr-stars" role="img" aria-label="' . Tools::safeOutput(sprintf($this->l('%s de 5 estrellas'), $this->formatRating($rating))) . '"><span style="width:' . str_replace(',', '.', (string) $pct) . '%"></span></span>';
+    }
+
+    public function formatRating($rating)
+    {
+        return number_format((float) $rating, 1, ',', '');
+    }
+
+    /** Variables comunes para la insignia de Maps y el bloque; null si no hay datos */
+    protected function mapsVars(array $s, $limit)
+    {
+        $info = JgrMaps::info();
+        if (empty($info['synced_at']) || empty($info['count'])) {
+            return null;
+        }
+        $reviews = JgrMaps::reviews($s, $limit);
+        foreach ($reviews as &$r) {
+            $r['stars'] = $this->starsHtml($r['rating']);
+        }
+        unset($r);
+        $color = preg_match('/^#[0-9a-fA-F]{6}$/', (string) $s['MAPS_BADGE_COLOR']) ? $s['MAPS_BADGE_COLOR'] : '#1a73e8';
+        $placeId = !empty($info['place_id']) ? $info['place_id'] : $s['MAPS_PLACE_ID'];
+
+        return array(
+            'name' => isset($info['name']) ? $info['name'] : '',
+            'rating_txt' => $this->formatRating($info['rating']),
+            'stars' => $this->starsHtml($info['rating']),
+            'count_txt' => sprintf($this->l('%s reseñas'), number_format((int) $info['count'], 0, ',', '.')),
+            'write_url' => JgrMaps::writeReviewUrl($placeId),
+            'all_url' => JgrMaps::allReviewsUrl($info, $placeId),
+            'reviews' => $reviews,
+            'color' => $color,
+            'card_tpl' => $this->getLocalPath() . 'views/templates/hook/review_card.tpl',
+        );
+    }
+
+    /** Insignia flotante de Maps, al final de la página */
+    public function hookDisplayBeforeBodyClosingTag($params)
+    {
+        return $this->renderMapsBadge();
+    }
+
+    /** PrestaShop 1.6: la insignia va en el pie */
+    public function hookDisplayFooter($params)
+    {
+        if (version_compare(_PS_VERSION_, '1.7.0.0', '<')) {
+            return $this->renderMapsBadge() . $this->renderWidget('displayFooter', array());
+        }
+
+        return $this->renderWidget('displayFooter', array());
+    }
+
+    protected function renderMapsBadge()
+    {
+        $s = $this->getSettings();
+        if (!(int) $s['MAPS_BADGE_ON'] || !$this->mapsActive($s)) {
+            return '';
+        }
+        if ((int) $s['MAPS_BADGE_HIDE_CHECKOUT'] && $this->isCheckoutPage()) {
+            return '';
+        }
+        $vars = $this->mapsVars($s, (string) $s['MAPS_BADGE_CLICK'] === 'panel' ? max(1, (int) $s['MAPS_PANEL_MAX']) : 1);
+        if (!$vars) {
+            return '';
+        }
+        $vars['side'] = (string) $s['MAPS_BADGE_SIDE_POS'] === 'right' ? 'right' : 'left';
+        $vars['side_px'] = (int) $s['MAPS_BADGE_SIDE'];
+        $vars['bottom_px'] = (int) $s['MAPS_BADGE_BOTTOM'];
+        $vars['mside_px'] = (int) $s['MAPS_BADGE_MSIDE'];
+        $vars['mbottom_px'] = (int) $s['MAPS_BADGE_MBOTTOM'];
+        $vars['mobile'] = (int) $s['MAPS_BADGE_MOBILE'];
+        $vars['click'] = (string) $s['MAPS_BADGE_CLICK'] === 'google' ? 'google' : 'panel';
+        $vars['closable'] = (int) $s['MAPS_BADGE_CLOSABLE'];
+
+        $this->context->smarty->assign('jgr', $vars);
+
+        return $this->display(__FILE__, 'views/templates/hook/maps_badge.tpl');
+    }
+
+    /* Bloque de reseñas: hooks elegidos, {hook h='displayJosraGoogleReviews'} o {widget name='josragooglereviews'} */
+
+    public function renderWidget($hookName, array $configuration)
+    {
+        $vars = $this->getWidgetVariables($hookName, $configuration);
+        if (!$vars) {
+            return '';
+        }
+        $this->context->smarty->assign('jgr', $vars);
+
+        return $this->display(__FILE__, 'views/templates/hook/maps_block.tpl');
+    }
+
+    public function getWidgetVariables($hookName, array $configuration)
+    {
+        $s = $this->getSettings();
+        if (!(int) $s['MAPS_BLOCK_ON'] || !$this->mapsActive($s)) {
+            return array();
+        }
+        // En un hook normal, solo si está elegido (el hook propio y {widget} siempre)
+        if ($hookName && isset(self::$blockHooks[$hookName]) && !in_array($hookName, $this->selectedBlockHooks(), true)) {
+            return array();
+        }
+        $vars = $this->mapsVars($s, max(1, (int) $s['MAPS_BLOCK_MAX']));
+        if (!$vars) {
+            return array();
+        }
+        $title = Configuration::get('JGR_MAPS_BLOCK_TITLE', (int) $this->context->language->id);
+        $vars['title'] = $title !== false ? (string) $title : '';
+
+        return $vars;
     }
 
     protected function isMobile()
@@ -568,416 +802,19 @@ class Josragooglereviews extends Module
     }
 
     /* ------------------------------------------------------------------ */
-    /* Configuración                                                       */
+    /* Configuración (pestañas en classes/JgrAdmin.php)                    */
     /* ------------------------------------------------------------------ */
-
-    protected function configUrl()
-    {
-        $adminDir = defined('_PS_ADMIN_DIR_') ? basename(_PS_ADMIN_DIR_) : '';
-
-        return Tools::getShopDomainSsl(true) . __PS_BASE_URI__ . ($adminDir !== '' ? $adminDir . '/' : '')
-            . 'index.php?controller=AdminModules&configure=' . $this->name
-            . '&tab_module=' . $this->tab . '&module_name=' . $this->name
-            . '&token=' . Tools::getAdminTokenLite('AdminModules');
-    }
 
     public function getContent()
     {
-        $updater = $this->getUpdater();
-        $output = $updater->processRequest();
-        $this->selfRepair();
+        $admin = new JgrAdmin($this);
 
-        if (Tools::isSubmit('submitJgrSettings')) {
-            $output .= $this->saveSettings();
-        }
-        if (Tools::isSubmit('submitJgrCheck')) {
-            $output .= $this->renderRequirementsCheck();
-        }
-
-        $s = $this->getSettings();
-        if (!ctype_digit((string) $s['MERCHANT_ID'])) {
-            $output .= $this->displayWarning($this->l('Falta el ID de Merchant Center: hasta que lo pongas no sale ni la encuesta ni la insignia.'));
-        }
-
-        $forms = $this->renderHelp() . $this->renderForm() . $this->renderPreview() . $this->renderCheckPanel();
-
-        $info = $updater->getInfo();
-        $panel = $updater->renderPanel();
-
-        return !empty($info['update_available'])
-            ? $output . $panel . $forms
-            : $output . $forms . $panel;
+        return $admin->render();
     }
 
-    protected function saveSettings()
+    /** Para JgrAdmin: textos traducibles del módulo */
+    public function t($text)
     {
-        $errors = array();
-        $d = self::defaults();
-        $values = array();
-
-        $merchant = trim((string) Tools::getValue('MERCHANT_ID'));
-        if ($merchant !== '' && !ctype_digit($merchant)) {
-            $errors[] = $this->l('El ID de Merchant Center solo lleva números (lo ves arriba a la izquierda en Merchant Center). No se ha guardado nada.');
-        }
-        $values['MERCHANT_ID'] = $merchant;
-
-        $groups = array();
-        foreach (Group::getGroups((int) $this->context->language->id) as $g) {
-            if ($this->checkboxOn('GROUP_' . (int) $g['id_group'])) {
-                $groups[] = (int) $g['id_group'];
-            }
-        }
-        $values['GROUPS'] = implode(',', $groups);
-        $noGroups = !$groups;
-
-        foreach (array('OPTIN_ON', 'WORKDAYS', 'SEND_GTIN', 'BADGE_ON', 'BADGE_MOBILE', 'BADGE_HIDE_CHECKOUT') as $key) {
-            $values[$key] = (int) Tools::getValue($key, 0) ? 1 : 0;
-        }
-
-        $style = (string) Tools::getValue('OPTIN_STYLE');
-        $values['OPTIN_STYLE'] = isset(self::$optinStyles[$style]) ? $style : $d['OPTIN_STYLE'];
-        $source = (string) Tools::getValue('DATE_SOURCE');
-        $values['DATE_SOURCE'] = isset(self::$dateSources[$source]) ? $source : $d['DATE_SOURCE'];
-        $pos = (string) Tools::getValue('BADGE_POS');
-        $values['BADGE_POS'] = isset(self::$badgePositions[$pos]) ? $pos : $d['BADGE_POS'];
-
-        $days = trim((string) Tools::getValue('DAYS'));
-        if (!ctype_digit($days) || (int) $days > 90) {
-            $errors[] = $this->l('Los días hasta la entrega tienen que ser un número entre 0 y 90. No se ha guardado nada.');
-        }
-        $values['DAYS'] = (int) $days;
-
-        $holidays = (string) Tools::getValue('HOLIDAYS');
-        $parsed = $this->parseHolidays($holidays);
-        if ($parsed['invalid']) {
-            $errors[] = sprintf(
-                $this->l('Estos festivos no se entienden: %s. Ponlos como dd/mm (todos los años) o dd/mm/aaaa, uno por línea. No se ha guardado nada.'),
-                implode(', ', array_map('Tools::safeOutput', $parsed['invalid']))
-            );
-        }
-        $values['HOLIDAYS'] = trim($holidays);
-
-        foreach (array('BADGE_SIDE', 'BADGE_BOTTOM', 'BADGE_MSIDE', 'BADGE_MBOTTOM') as $key) {
-            $v = trim((string) Tools::getValue($key));
-            if (!ctype_digit($v) || (int) $v > 2000) {
-                $errors[] = $this->l('Los márgenes de la insignia son píxeles: un número entre 0 y 2000. No se ha guardado nada.');
-                break;
-            }
-            $values[$key] = (int) $v;
-        }
-
-        if ($errors) {
-            return $this->displayError(implode('<br>', array_unique($errors)));
-        }
-
-        foreach ($values as $key => $value) {
-            Configuration::updateValue(self::PREFIX . $key, $value);
-        }
-
-        return $this->displayConfirmation($this->l('Configuración guardada.'))
-            . ($noGroups && $values['OPTIN_ON'] ? $this->displayWarning($this->l('No has marcado ningún grupo de clientes: la encuesta no le saldrá a nadie.')) : '');
-    }
-
-    protected function renderHelp()
-    {
-        return '<div class="panel"><div class="panel-heading"><i class="icon-star"></i> ' . $this->l('Cómo funciona') . '</div>'
-            . '<p>' . $this->l('Al terminar un pedido, Google pregunta al cliente si quiere valorar la tienda. Si acepta, unos días después de la fecha estimada de entrega Google le envía un correo con la encuesta. Esas valoraciones dan las estrellas de vendedor en Google Shopping y en los anuncios, y son las que muestra la insignia.') . '</p>'
-            . '<ul>'
-            . '<li>' . $this->l('La encuesta sale en todos los pedidos. El EAN13 o UPC de los productos es opcional: si lo tienen, Google también puede pedir que se valoren esos productos.') . '</li>'
-            . '<li>' . $this->l('Las estrellas de la insignia salen en gris hasta que haya suficientes valoraciones (Google pide unas 100 en los últimos 12 meses). Mientras tanto la insignia dice que no hay puntuaciones.') . '</li>'
-            . '<li>' . $this->l('Requisitos de Google: todas las páginas deben empezar por <!DOCTYPE html>, la tienda debe ir por HTTPS y la confirmación del pedido debe estar en el propio dominio. No funciona puesto con Google Tag Manager: este módulo lo pone directo en la página.') . '</li>'
-            . '<li>' . $this->l('Google solo permite colocar la insignia abajo, a la izquierda o a la derecha, y separarla del borde con los márgenes. No admite otros colores.') . '</li>'
-            . '</ul></div>';
-    }
-
-    protected function renderForm()
-    {
-        $switch = function ($name, $label, $desc = '') {
-            $f = array(
-                'type' => 'switch',
-                'name' => $name,
-                'label' => $label,
-                'is_bool' => true,
-                'values' => array(
-                    array('id' => $name . '_on', 'value' => 1, 'label' => 'Sí'),
-                    array('id' => $name . '_off', 'value' => 0, 'label' => 'No'),
-                ),
-            );
-            if ($desc !== '') {
-                $f['desc'] = $desc;
-            }
-
-            return $f;
-        };
-        $options = function (array $list) {
-            $out = array();
-            foreach ($list as $id => $name) {
-                $out[] = array('id' => $id, 'name' => $name);
-            }
-
-            return array('query' => $out, 'id' => 'id', 'name' => 'name');
-        };
-
-        $submit = array('title' => $this->l('Guardar'), 'name' => 'submitJgrSettings');
-
-        $fieldsForms = array(
-            array('form' => array(
-                'legend' => array('title' => $this->l('Cuenta de Google'), 'icon' => 'icon-google'),
-                'input' => array(
-                    array(
-                        'type' => 'text',
-                        'name' => 'MERCHANT_ID',
-                        'label' => $this->l('ID de Merchant Center'),
-                        'class' => 'fixed-width-xl',
-                        'desc' => $this->l('El número que sale arriba a la izquierda en Merchant Center.'),
-                    ),
-                ),
-                'submit' => $submit,
-            )),
-            array('form' => array(
-                'legend' => array('title' => $this->l('Encuesta al terminar el pedido'), 'icon' => 'icon-check'),
-                'input' => array(
-                    $switch('OPTIN_ON', $this->l('Mostrar la encuesta')),
-                    array(
-                        'type' => 'select',
-                        'name' => 'OPTIN_STYLE',
-                        'label' => $this->l('Dónde sale el aviso'),
-                        'options' => $options(self::$optinStyles),
-                    ),
-                    array(
-                        'type' => 'select',
-                        'name' => 'DATE_SOURCE',
-                        'label' => $this->l('Fecha estimada de entrega'),
-                        'options' => $options(self::$dateSources),
-                        'desc' => Module::isInstalled('dateofdelivery') && Module::isEnabled('dateofdelivery')
-                            ? $this->l('El módulo Fecha de entrega está instalado: se usa la fecha que calcula para cada pedido según el transportista y la zona. Si un pedido no la tiene (transportista sin plazo o productos sin stock), se usan los días de abajo.')
-                            : $this->l('El módulo Fecha de entrega no está instalado o está desactivado: se usan los días de abajo.'),
-                    ),
-                    array(
-                        'type' => 'text',
-                        'name' => 'DAYS',
-                        'label' => $this->l('Días hasta la entrega'),
-                        'class' => 'fixed-width-sm',
-                        'desc' => $this->l('Se suman a la fecha del pedido para calcular la fecha estimada de entrega cuando no la da el módulo Fecha de entrega. Google manda el correo de la encuesta unos días después de esa fecha.'),
-                    ),
-                    $switch('WORKDAYS', $this->l('Contar solo días laborables'), $this->l('Sin sábados, domingos ni los festivos de abajo.')),
-                    array(
-                        'type' => 'textarea',
-                        'name' => 'HOLIDAYS',
-                        'label' => $this->l('Festivos'),
-                        'rows' => 5,
-                        'class' => 'fixed-width-xxl',
-                        'desc' => $this->l('Uno por línea. dd/mm para los que se repiten cada año (25/12) o dd/mm/aaaa para uno concreto (02/04/2027).'),
-                    ),
-                    array(
-                        'type' => 'checkbox',
-                        'name' => 'GROUP',
-                        'label' => $this->l('Enviar a estos grupos'),
-                        'values' => array(
-                            'query' => $this->groupOptions(),
-                            'id' => 'id',
-                            'name' => 'name',
-                        ),
-                        'desc' => $this->l('Solo se pide opinión a los clientes cuyo grupo por defecto esté marcado. Por ejemplo, desmarca talleres o distribuidores si no quieres que valoren.'),
-                    ),
-                    $switch('SEND_GTIN', $this->l('Enviar el EAN de los productos'), $this->l('Solo se envían los EAN13 o UPC con el dígito de control correcto. Los productos sin EAN no impiden la encuesta.')),
-                ),
-                'submit' => $submit,
-            )),
-            array('form' => array(
-                'legend' => array('title' => $this->l('Insignia con la puntuación'), 'icon' => 'icon-star'),
-                'input' => array(
-                    $switch('BADGE_ON', $this->l('Mostrar la insignia')),
-                    array(
-                        'type' => 'select',
-                        'name' => 'BADGE_POS',
-                        'label' => $this->l('Posición'),
-                        'options' => $options(self::$badgePositions),
-                    ),
-                    array(
-                        'type' => 'text',
-                        'name' => 'BADGE_BOTTOM',
-                        'label' => $this->l('Altura desde abajo (ordenador)'),
-                        'suffix' => 'px',
-                        'class' => 'fixed-width-sm',
-                        'desc' => $this->l('Súbela si tapa otro botón, por ejemplo el de las cookies o el chat. Google pone 36.'),
-                    ),
-                    array(
-                        'type' => 'text',
-                        'name' => 'BADGE_SIDE',
-                        'label' => $this->l('Separación del lateral (ordenador)'),
-                        'suffix' => 'px',
-                        'class' => 'fixed-width-sm',
-                        'desc' => $this->l('Google pone 36.'),
-                    ),
-                    array(
-                        'type' => 'text',
-                        'name' => 'BADGE_MBOTTOM',
-                        'label' => $this->l('Altura desde abajo (móvil)'),
-                        'suffix' => 'px',
-                        'class' => 'fixed-width-sm',
-                        'desc' => $this->l('Google pone 46.'),
-                    ),
-                    array(
-                        'type' => 'text',
-                        'name' => 'BADGE_MSIDE',
-                        'label' => $this->l('Separación del lateral (móvil)'),
-                        'suffix' => 'px',
-                        'class' => 'fixed-width-sm',
-                        'desc' => $this->l('Google pone 16.'),
-                    ),
-                    $switch('BADGE_MOBILE', $this->l('Mostrarla en el móvil')),
-                    $switch('BADGE_HIDE_CHECKOUT', $this->l('Ocultarla en el carrito y la compra'), $this->l('Para que no moleste mientras el cliente paga.')),
-                ),
-                'submit' => $submit,
-            )),
-        );
-
-        $helper = new HelperForm();
-        $helper->module = $this;
-        $helper->name_controller = $this->name;
-        $helper->identifier = $this->identifier;
-        $helper->token = Tools::getAdminTokenLite('AdminModules');
-        $helper->currentIndex = $this->configUrl();
-        $helper->default_form_language = (int) Configuration::get('PS_LANG_DEFAULT');
-        $helper->allow_employee_form_lang = (int) Configuration::get('PS_BO_ALLOW_EMPLOYEE_FORM_LANG');
-        $helper->show_toolbar = false;
-        $helper->submit_action = 'submitJgrSettings';
-
-        $values = $this->getSettings();
-        $allowed = $this->allowedGroups($values);
-        foreach ($this->groupOptions() as $g) {
-            $values['GROUP_' . $g['id']] = Tools::isSubmit('submitJgrSettings')
-                ? ($this->checkboxOn('GROUP_' . $g['id']) ? 1 : 0)
-                : (in_array((int) $g['id'], $allowed, true) ? 1 : 0);
-        }
-        if (Tools::isSubmit('submitJgrSettings')) {
-            foreach (array_keys($values) as $key) {
-                $values[$key] = Tools::getValue($key, $values[$key]);
-            }
-        }
-        $helper->tpl_vars = array('fields_value' => $values);
-
-        return $helper->generateForm($fieldsForms);
-    }
-
-    /** Las casillas de HelperForm envían «on» (no 1) y nada si no están marcadas */
-    protected function checkboxOn($name)
-    {
-        $v = Tools::getValue($name, '');
-
-        return $v !== '' && $v !== '0' && $v !== false;
-    }
-
-    protected function groupOptions()
-    {
-        $out = array();
-        foreach (Group::getGroups((int) $this->context->language->id) as $g) {
-            $out[] = array('id' => (int) $g['id_group'], 'name' => $g['name']);
-        }
-
-        return $out;
-    }
-
-    /** Lo que se mandaría a Google con el último pedido de la tienda */
-    protected function renderPreview()
-    {
-        $idOrder = (int) Db::getInstance()->getValue(
-            'SELECT MAX(`id_order`) FROM `' . _DB_PREFIX_ . 'orders` WHERE `id_shop` = ' . (int) $this->context->shop->id
-        );
-        $head = '<div class="panel"><div class="panel-heading"><i class="icon-eye"></i> ' . $this->l('Datos que se envían a Google (último pedido)') . '</div>';
-        if ($idOrder <= 0) {
-            return $head . '<p>' . $this->l('Todavía no hay pedidos en esta tienda.') . '</p></div>';
-        }
-        $order = new Order($idOrder);
-        $data = $this->buildOptinData($order, $this->getSettings());
-        $f = $data['fields'];
-        $dateInfo = $this->deliveryDateInfo($order, $this->getSettings());
-
-        $rows = array(
-            $this->l('Pedido') => $f['order_id'] . ' (' . Tools::displayDate($order->date_add) . ')',
-            $this->l('Email') => $f['email'],
-            $this->l('País de entrega') => $f['delivery_country'],
-            $this->l('Fecha estimada de entrega') => date('d/m/Y', strtotime($f['estimated_delivery_date'])) . ' — ' . $dateInfo['source'],
-            $this->l('EAN de los productos') => !empty($f['products'])
-                ? implode(', ', array_map(function ($p) { return $p['gtin']; }, $f['products']))
-                : ((int) $this->getSettings()['SEND_GTIN'] ? $this->l('ninguno válido en este pedido (la encuesta sale igual)') : $this->l('desactivado')),
-        );
-        $html = $head . '<table class="table"><tbody>';
-        foreach ($rows as $label => $value) {
-            $html .= '<tr><th style="width:240px">' . Tools::safeOutput($label) . '</th><td>' . Tools::safeOutput($value) . '</td></tr>';
-        }
-        $html .= '</tbody></table>';
-        if (!$data['ok']) {
-            $html .= '<div class="alert alert-warning">' . $this->l('Con este pedido no saldría la encuesta porque') . ' ' . Tools::safeOutput(implode(' y ', $data['missing'])) . '.</div>';
-        }
-
-        return $html . '</div>';
-    }
-
-    protected function renderCheckPanel()
-    {
-        return '<form method="post" action="' . Tools::safeOutput($this->configUrl()) . '">'
-            . '<div class="panel"><div class="panel-heading"><i class="icon-search"></i> ' . $this->l('Comprobar los requisitos de Google') . '</div>'
-            . '<p>' . $this->l('Descarga la portada de la tienda y mira si empieza por <!DOCTYPE html> y si va por HTTPS.') . '</p>'
-            . '<div class="panel-footer"><button type="submit" name="submitJgrCheck" value="1" class="btn btn-default"><i class="icon-search"></i> ' . $this->l('Comprobar ahora') . '</button></div>'
-            . '</div></form>';
-    }
-
-    protected function renderRequirementsCheck()
-    {
-        $url = $this->context->link->getPageLink('index', true);
-        $msgs = array();
-        $errors = array();
-
-        if (stripos($url, 'https://') !== 0) {
-            $errors[] = $this->l('La tienda no va por HTTPS: Google lo exige en la página de confirmación. Actívalo en Parámetros de la tienda > General.');
-        }
-
-        $body = false;
-        $error = '';
-        if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            curl_setopt_array($ch, array(
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS => 5,
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT => 15,
-                CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; josra-check)',
-            ));
-            $body = curl_exec($ch);
-            if ($body === false) {
-                $error = curl_error($ch);
-            }
-            curl_close($ch);
-        } else {
-            $body = @file_get_contents($url);
-            $error = 'sin respuesta';
-        }
-
-        if ($body === false || $body === '') {
-            $errors[] = sprintf($this->l('No se pudo descargar %1$s para comprobarlo (%2$s). Mira a mano con «Ver código fuente» que la primera línea sea <!DOCTYPE html>.'), $url, $error);
-        } elseif (preg_match('/^<!doctype html>/i', $body)) {
-            $msgs[] = $this->l('La portada empieza por <!DOCTYPE html>, como pide Google.');
-        } elseif (preg_match('/<!doctype html>/i', $body, $m, PREG_OFFSET_CAPTURE)) {
-            $before = substr($body, 0, $m[0][1]);
-            $what = strncmp($before, "\xEF\xBB\xBF", 3) === 0
-                ? $this->l('una marca BOM invisible (algún archivo PHP o plantilla guardado como «UTF-8 con BOM»)')
-                : $this->l('espacios, saltos de línea o un comentario');
-            $errors[] = sprintf($this->l('La portada tiene <!DOCTYPE html>, pero antes hay %s. Google pide que sea lo primero de la página.'), $what);
-        } else {
-            $errors[] = $this->l('La portada no tiene <!DOCTYPE html>. Hay que añadirlo en la primera línea de la plantilla del tema (layout).');
-        }
-
-        $out = '';
-        if ($msgs) {
-            $out .= $this->displayConfirmation(implode('<br>', array_map('Tools::safeOutput', $msgs)));
-        }
-        if ($errors) {
-            $out .= $this->displayError(implode('<br>', array_map('Tools::safeOutput', $errors)));
-        }
-
-        return $out;
+        return $this->l($text);
     }
 }
