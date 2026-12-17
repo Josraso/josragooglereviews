@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0 — 2026-12-17
+
+- Nueva pestaña «Registro de la encuesta»: por cada pedido que llega a la página de confirmación se apunta si se puso la encuesta o por qué no (grupo no marcado, falta el email…) y qué pasó en el navegador del cliente: Google enseñó la ventana, la cargó pero la dejó oculta, o su script no llegó a cargar. Con el resumen de los últimos 30 días.
+
 ## 1.3.2 — 2026-12-15
 
 - Arreglado: la configuración daba el error «Cannot access protected property Josragooglereviews::$identifier» al abrir las pestañas con formulario.

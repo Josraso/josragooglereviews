@@ -43,6 +43,7 @@ class JgrAdmin
             'maps' => array('label' => 'Google Maps: conexión', 'icon' => 'icon-map-marker'),
             'maps_badge' => array('label' => 'Google Maps: insignia', 'icon' => 'icon-star'),
             'maps_block' => array('label' => 'Google Maps: bloque de reseñas', 'icon' => 'icon-comments'),
+            'log' => array('label' => 'Registro de la encuesta', 'icon' => 'icon-list'),
             'check' => array('label' => 'Comprobar', 'icon' => 'icon-search'),
         );
     }
@@ -200,6 +201,8 @@ class JgrAdmin
                 return $this->renderMapsNotReady() . $this->renderForm($this->mapsBadgeInputs(), 'Insignia flotante con las estrellas de Google Maps', 'icon-star');
             case 'maps_block':
                 return $this->renderMapsNotReady() . $this->renderBlockHelp() . $this->renderForm($this->mapsBlockInputs(), 'Bloque de reseñas de Google Maps', 'icon-comments');
+            case 'log':
+                return $this->renderLog();
             case 'check':
                 return $this->renderCheckPanel();
             default:
@@ -752,6 +755,53 @@ class JgrAdmin
         }
 
         return $this->panel('Datos que se envían a Google (último pedido)', 'icon-eye', $html);
+    }
+
+    protected function renderLog()
+    {
+        $labels = array(
+            'shown' => array('Google la enseñó', 'success'),
+            'not_shown' => array('Google la cargó pero no la enseñó', 'warning'),
+            'blocked' => array('No cargó el script de Google', 'danger'),
+            'sent' => array('Enviada, sin respuesta del navegador', 'info'),
+            'skipped' => array('No se envió', 'default'),
+        );
+        $sum = JgrLog::summary(30);
+        $total = array_sum($sum);
+
+        $html = '<p>' . Tools::safeOutput($this->l('Cada vez que un cliente llega a la página de confirmación del pedido se apunta aquí qué pasó con la encuesta. El navegador del cliente avisa si Google llegó a enseñar la ventana o la dejó oculta.')) . '</p>'
+            . '<ul>'
+            . '<li><span class="label label-success">' . $this->l('Google la enseñó') . '</span> ' . Tools::safeOutput($this->l('la ventana de Google se hizo visible en la pantalla del cliente. Si el cliente acepta o no, Google no se lo dice a la tienda.')) . '</li>'
+            . '<li><span class="label label-warning">' . $this->l('Google la cargó pero no la enseñó') . '</span> ' . Tools::safeOutput($this->l('el script se cargó bien, pero Google decidió no mostrarla (programa no activo en Merchant Center, cliente que ya respondió, etc.).')) . '</li>'
+            . '<li><span class="label label-danger">' . $this->l('No cargó el script de Google') . '</span> ' . Tools::safeOutput($this->l('el navegador no llegó a cargar lo de Google: bloqueador de anuncios, bloqueo de cookies o red lenta.')) . '</li>'
+            . '<li><span class="label label-info">' . $this->l('Enviada, sin respuesta del navegador') . '</span> ' . Tools::safeOutput($this->l('se puso la encuesta en la página pero el cliente la cerró antes de 20 segundos o su navegador no pudo avisar.')) . '</li>'
+            . '<li><span class="label label-default">' . $this->l('No se envió') . '</span> ' . Tools::safeOutput($this->l('el módulo no la puso, y el motivo sale en la tabla (grupo de cliente no marcado, falta el email…).')) . '</li>'
+            . '</ul>';
+
+        $html .= '<h4>' . sprintf(Tools::safeOutput($this->l('Últimos 30 días: %d pedidos')), $total) . '</h4><p>';
+        foreach ($labels as $k => $l) {
+            $html .= '<span class="label label-' . $l[1] . '" style="margin-right:8px;font-size:13px">' . Tools::safeOutput($this->l($l[0])) . ': ' . (int) $sum[$k] . '</span>';
+        }
+        $html .= '</p>';
+
+        $rows = JgrLog::latest(100);
+        if (!$rows) {
+            $html .= '<div class="alert alert-info">' . $this->l('Todavía no hay ningún pedido registrado. Se empieza a apuntar desde esta versión.') . '</div>';
+        } else {
+            $html .= '<table class="table"><thead><tr><th>' . $this->l('Pedido') . '</th><th>' . $this->l('Fecha') . '</th><th>' . $this->l('Email') . '</th><th>' . $this->l('Resultado') . '</th><th>' . $this->l('Motivo') . '</th><th>' . $this->l('Visitas a la confirmación') . '</th></tr></thead><tbody>';
+            foreach ($rows as $r) {
+                $l = isset($labels[$r['status']]) ? $labels[$r['status']] : array($r['status'], 'default');
+                $html .= '<tr><td>' . (int) $r['id_order'] . '</td>'
+                    . '<td>' . date('d/m/Y H:i', strtotime($r['date_add'])) . '</td>'
+                    . '<td>' . Tools::safeOutput((string) $r['email']) . '</td>'
+                    . '<td><span class="label label-' . $l[1] . '">' . Tools::safeOutput($this->l($l[0])) . '</span></td>'
+                    . '<td>' . Tools::safeOutput((string) $r['reason']) . '</td>'
+                    . '<td>' . (int) $r['views'] . '</td></tr>';
+            }
+            $html .= '</tbody></table>';
+        }
+
+        return $this->panel('Registro de la encuesta (últimos 100 pedidos)', 'icon-list', $html);
     }
 
     protected function renderCheckPanel()

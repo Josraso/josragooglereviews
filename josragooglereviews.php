@@ -18,6 +18,7 @@ if (!defined('_PS_VERSION_')) {
 
 require_once dirname(__FILE__) . '/classes/JosragooglereviewsUpdater.php';
 require_once dirname(__FILE__) . '/classes/JgrMaps.php';
+require_once dirname(__FILE__) . '/classes/JgrLog.php';
 require_once dirname(__FILE__) . '/classes/JgrAdmin.php';
 if (!interface_exists('PrestaShop\\PrestaShop\\Core\\Module\\WidgetInterface')) {
     require_once dirname(__FILE__) . '/classes/JgrWidgetShim.php';
@@ -76,7 +77,7 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
     {
         $this->name = 'josragooglereviews';
         $this->tab = 'front_office_features';
-        $this->version = '1.3.2';
+        $this->version = '1.4.0';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -186,7 +187,7 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
 
     public function install()
     {
-        if (!parent::install() || !JgrMaps::createTable()) {
+        if (!parent::install() || !JgrMaps::createTable() || !JgrLog::createTable()) {
             return false;
         }
         foreach (self::defaults() as $key => $value) {
@@ -214,6 +215,7 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
         Configuration::deleteByName('JGR_MAPS_INFO');
         Configuration::deleteByName('JGR_MAPS_TRY');
         JgrMaps::dropTable();
+        JgrLog::dropTable();
         Configuration::deleteByName('JOSRAGOOGLEREVIEWS_UPD_TS');
         Configuration::deleteByName('JOSRAGOOGLEREVIEWS_UPD_INFO');
         Configuration::deleteByName('JOSRAGOOGLEREVIEWS_UPD_SU');
@@ -226,6 +228,7 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
     public function selfRepair()
     {
         JgrMaps::createTable();
+        JgrLog::createTable();
         foreach ($this->getModuleHooks() as $hook) {
             if (!$this->isRegisteredInHook($hook)) {
                 $this->registerHook($hook);
@@ -271,7 +274,7 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
     public function hookDisplayOrderConfirmation($params)
     {
         $s = $this->getSettings();
-        if (!(int) $s['OPTIN_ON'] || !ctype_digit((string) $s['MERCHANT_ID'])) {
+        if (!(int) $s['OPTIN_ON']) {
             return '';
         }
 
@@ -284,13 +287,21 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
         if (!$order || !Validate::isLoadedObject($order)) {
             return '';
         }
+        if (!ctype_digit((string) $s['MERCHANT_ID'])) {
+            JgrLog::page((int) $order->id, 'skipped', $this->l('falta el ID de Merchant Center'));
 
-        $data = $this->buildOptinData($order, $s);
-        if (!$data['ok']) {
             return '';
         }
 
-        return $this->renderOptin($data['fields']);
+        $data = $this->buildOptinData($order, $s);
+        if (!$data['ok']) {
+            JgrLog::page((int) $order->id, 'skipped', implode(' y ', $data['missing']));
+
+            return '';
+        }
+        JgrLog::page((int) $order->id, 'sent');
+
+        return $this->renderOptin($data['fields']) . $this->renderOptinWatcher((int) $order->id);
     }
 
     /**
@@ -382,6 +393,45 @@ class Josragooglereviews extends Module implements PrestaShop\PrestaShop\Core\Mo
             . '<script src="https://apis.google.com/js/platform.js?onload=renderOptIn" async defer></script>' . "\n";
 
         return $html;
+    }
+
+    /**
+     * Vigila en el navegador qué hace Google con la ventana de la encuesta y lo apunta en el registro:
+     * shown (Google la hizo visible), not_shown (Google la cargó pero la dejó oculta)
+     * o blocked (el script de Google no llegó a cargar: bloqueador, cookies, red).
+     */
+    protected function renderOptinWatcher($idOrder)
+    {
+        $url = $this->context->link->getModuleLink($this->name, 'log', array(), true);
+        $cfg = json_encode(array('u' => $url, 'o' => (int) $idOrder, 's' => JgrLog::sign($idOrder)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+
+        return "<script>\n"
+            . "(function (c) {\n"
+            . "  var done = false, t0 = Date.now();\n"
+            . "  function send(st) {\n"
+            . "    if (done) { return; } done = true;\n"
+            . "    var body = 'o=' + c.o + '&s=' + c.s + '&st=' + st;\n"
+            . "    try { if (navigator.sendBeacon && navigator.sendBeacon(c.u, new Blob([body], {type: 'application/x-www-form-urlencoded'}))) { return; } } catch (e) {}\n"
+            . "    try { var x = new XMLHttpRequest(); x.open('POST', c.u, true); x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); x.send(body); } catch (e) {}\n"
+            . "  }\n"
+            . "  function frames() {\n"
+            . "    var out = [], l = document.getElementsByTagName('iframe');\n"
+            . "    for (var i = 0; i < l.length; i++) { if (String(l[i].src || '').indexOf('customerreviews') !== -1) { out.push(l[i]); } }\n"
+            . "    return out;\n"
+            . "  }\n"
+            . "  var timer = setInterval(function () {\n"
+            . "    var f = frames();\n"
+            . "    for (var i = 0; i < f.length; i++) {\n"
+            . "      var cs = window.getComputedStyle(f[i]);\n"
+            . "      if (cs.visibility !== 'hidden' && cs.display !== 'none' && f[i].offsetWidth > 50 && f[i].offsetHeight > 50) { clearInterval(timer); send('shown'); return; }\n"
+            . "    }\n"
+            . "    if (Date.now() - t0 > 20000) {\n"
+            . "      clearInterval(timer);\n"
+            . "      send(f.length ? 'not_shown' : 'blocked');\n"
+            . "    }\n"
+            . "  }, 500);\n"
+            . "})(" . $cfg . ");\n"
+            . "</script>\n";
     }
 
     /** Idioma de la encuesta según el idioma de la tienda; vacío = el del navegador */
